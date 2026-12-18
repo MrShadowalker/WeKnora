@@ -14,6 +14,7 @@ import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useOrganizationStore } from '@/stores/organization'
 import { createSequencedRefresh } from '@/stores/sequencedRefresh'
 import { invalidateAuthRefresh } from '@/utils/authRefresh'
+import { ONEHUB_GATEWAY_MODE, resetOneHubSession } from '@/config/onehubGateway'
 
 /** 登出时丢弃 Pinia 内的空间级资源缓存，避免 SPA 重登复用上一账号数据。 */
 function clearSessionResourceCaches() {
@@ -36,6 +37,7 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserInfo | null>(null)
   const tenant = ref<TenantInfo | null>(null)
   const token = ref<string>('')
+  const gatewaySessionActive = ref(false)
   const refreshToken = ref<string>('')
   const knowledgeBases = ref<KnowledgeBaseInfo[]>([])
   const currentKnowledgeBase = ref<KnowledgeBaseInfo | null>(null)
@@ -66,7 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   // 计算属性
   const isLoggedIn = computed(() => {
-    return !!token.value && !!user.value
+    return (ONEHUB_GATEWAY_MODE ? gatewaySessionActive.value : !!token.value) && !!user.value
   })
 
   const hasValidTenant = computed(() => {
@@ -365,7 +367,21 @@ export const useAuthStore = defineStore('auth', () => {
     }
   })
 
-  const refreshFromAuthMe = (): Promise<boolean> => authMeRequest.refresh()
+  const setGatewayIdentity = (value: any) => {
+    const response = value?.data ? value : { success: true, data: value }
+    if (!response?.data?.user) { gatewaySessionActive.value = false; return }
+    applyAuthMeResponse(response)
+  }
+
+  const refreshFromAuthMe = (): Promise<boolean> => {
+    if (ONEHUB_GATEWAY_MODE) {
+      return import('@/config/onehubGateway').then(({ ensureOneHubSession }) => ensureOneHubSession(true)).then(ok => ok ? authMeRequest.refresh() : false).then(ok => {
+        gatewaySessionActive.value = ok
+        return ok
+      })
+    }
+    return authMeRequest.refresh()
+  }
 
   /** 会话内已校准过就直接返回，否则复用飞行中的 /auth/me，没有就拉一次。 */
   const ensureAuthMe = (): Promise<boolean> => {
@@ -409,6 +425,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     setAutoAcceptInvitation(response.data?.capabilities?.auto_accept_invitation === true)
+
+    if (ONEHUB_GATEWAY_MODE) gatewaySessionActive.value = true
 
     authMeSynced = true
     return true
@@ -465,6 +483,8 @@ export const useAuthStore = defineStore('auth', () => {
     pendingInvitationCount.value = 0
     canCreateTenant.value = false
     autoAcceptInvitation.value = false
+    gatewaySessionActive.value = false
+    if (ONEHUB_GATEWAY_MODE) resetOneHubSession()
     authMeSynced = false
     // 飞行中的 /auth/me 作废：登出之后才返回的响应不能再 setUser / setTenant。
     authMeRequest.invalidate()
@@ -572,6 +592,13 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     isLiteMode.value = localStorage.getItem('weknora_lite_mode') === 'true'
+    if (ONEHUB_GATEWAY_MODE) {
+      token.value = ''
+      refreshToken.value = ''
+      user.value = null
+      tenant.value = null
+      gatewaySessionActive.value = false
+    }
   }
 
   // 初始化时从localStorage恢复状态
@@ -582,6 +609,7 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     tenant,
     token,
+    gatewaySessionActive,
     refreshToken,
     knowledgeBases,
     currentKnowledgeBase,
@@ -610,6 +638,8 @@ export const useAuthStore = defineStore('auth', () => {
     setUser,
     setTenant,
     setToken,
+    setGatewaySessionActive: (value: boolean) => { gatewaySessionActive.value = value },
+    setGatewayIdentity,
     setRefreshToken,
     setKnowledgeBases,
     setCurrentKnowledgeBase,

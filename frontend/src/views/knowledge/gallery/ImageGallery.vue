@@ -135,7 +135,8 @@ async function fetchBlobUrl(rawUrl: string, signal: AbortSignal): Promise<string
   const req = galleryImageRequest(rawUrl, props.knowledgeBaseId)
   if (!req) return rawUrl
   try {
-    const resp = await fetch(req.url, { headers: req.headers, signal })
+    const { gatewayFetch } = await import('@/utils/gatewayRequest')
+    const resp = await gatewayFetch(req.url, { headers: req.headers, signal })
     if (!resp.ok || signal.aborted) return rawUrl
     const blob = await resp.blob()
     // Cancellation can race with a completed body read. Never create a URL
